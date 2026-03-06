@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Futbol Akvaryumu V3 - Neon Ağlar</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+    
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0f172a; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #canvas-container { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; padding: 20px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; }
+        .glass-panel { background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 20px; pointer-events: auto; color: white; box-shadow: 0 10px 40px rgba(0,0,0,0.6); }
+        
+        .speed-btn { transition: all 0.2s; }
+        .speed-btn.active { background-color: #0ea5e9; border-color: #38bdf8; color: white; box-shadow: 0 0 15px rgba(14, 165, 233, 0.4); }
+        
+        .score-box { font-size: 4rem; font-weight: 900; text-shadow: 0 4px 20px rgba(0,0,0,0.8); line-height: 1; margin: 5px 0; }
+        .text-blue { color: #3b82f6; text-shadow: 0 0 20px rgba(59, 130, 246, 0.6); }
+        .text-orange { color: #f97316; text-shadow: 0 0 20px rgba(249, 115, 22, 0.6); }
+        
+        .status-badge { font-size: 0.75rem; padding: 4px 10px; border-radius: 12px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; transition: all 0.3s ease;}
+        .status-happy { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.5); box-shadow: 0 0 15px rgba(34,197,94,0.3);}
+        .status-sad { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); box-shadow: 0 0 15px rgba(239,68,68,0.3);}
+        .status-learning { background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3); }
+        
+        .camera-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(0,0,0,0.6); padding: 10px 15px; border-radius: 8px; color: #94a3b8; font-size: 0.8rem; pointer-events: none; border: 1px solid rgba(255,255,255,0.1); }
+        .pulse { animation: pulseAnim 2s infinite; }
+        @keyframes pulseAnim { 0% { opacity: 0.7; } 50% { opacity: 1; } 100% { opacity: 0.7; } }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <!-- Top UI: Scoreboard -->
+        <div class="flex justify-center items-start w-full">
+            <div class="glass-panel flex items-center space-x-12 px-12 py-6 border-t-4 border-t-cyan-500">
+                <div class="flex flex-col items-center">
+                    <span class="text-xs text-blue-400 font-bold uppercase tracking-widest mb-1 pulse">Mavi Toplam Skor</span>
+                    <span class="score-box text-blue" id="score-blue">0</span>
+                    <span class="status-badge status-learning mt-2" id="status-blue">Öğreniyor</span>
+                </div>
+                
+                <div class="flex flex-col items-center justify-center px-8 border-x border-slate-700/50">
+                    <span class="text-xs text-gray-400 mb-2 uppercase tracking-widest font-bold">Jenerasyon</span>
+                    <span class="text-5xl font-black text-white" id="generation-counter">1</span>
+                    <div class="w-36 bg-slate-800 h-2.5 rounded-full mt-4 overflow-hidden border border-slate-700">
+                        <div id="episode-progress" class="bg-cyan-400 h-full w-0 transition-all duration-100 shadow-[0_0_10px_#22d3ee]"></div>
+                    </div>
+                    <span class="text-[10px] text-gray-500 mt-2 font-mono" id="timer-display">Süre: 0.0s</span>
+                </div>
+
+                <div class="flex flex-col items-center">
+                    <span class="text-xs text-orange-400 font-bold uppercase tracking-widest mb-1 pulse">Turuncu Toplam Skor</span>
+                    <span class="score-box text-orange" id="score-orange">0</span>
+                    <span class="status-badge status-learning mt-2" id="status-orange">Öğreniyor</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom UI: Controls -->
+        <div class="flex justify-between items-end w-full">
+            <div class="glass-panel w-80">
+                <h3 class="text-sm font-bold mb-4 text-cyan-400 uppercase tracking-widest">Akvaryum Kontrolleri</h3>
+                <div>
+                    <span class="text-xs text-gray-400 mb-2 block font-semibold">Zaman Akışı (Evrim Hızı)</span>
+                    <div class="grid grid-cols-4 gap-2">
+                        <button class="speed-btn active bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs py-2 rounded font-bold" data-speed="1">1x</button>
+                        <button class="speed-btn bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs py-2 rounded font-bold" data-speed="3">3x</button>
+                        <button class="speed-btn bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs py-2 rounded font-bold" data-speed="10">10x</button>
+                        <button class="speed-btn bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs py-2 rounded font-bold" data-speed="50">50x</button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="glass-panel text-xs text-gray-400 max-w-sm leading-relaxed mb-12">
+                <p class="mb-2"><strong class="text-cyan-400">V3: Neon Ağlar & Gol Fiziği</strong></p>
+                <p>Top artık çizgiyi geçip neon ağlara takılıyor! Ajanlar gol sonrası kısa bir süre donup golün hazzını (veya acısını) yaşarlar, toplam skorlar ise kalıcı olarak tutulur.</p>
+            </div>
+        </div>
+    </div>
+    
+    <div class="camera-hint">
+        🖱️ <b>Sol Tık</b>: Döndür | <b>Sağ Tık</b>: Kaydır | <b>Tekerlek</b>: Yakınlaş
+    </div>
+
+<script>
+/**
+ * Çok Katmanlı Yapay Sinir Ağı
+ */
+class NeuralNetwork {
+    constructor(layerSizes) {
+        this.layerSizes = layerSizes;
+        this.weights = [];
+        this.biases = [];
+        
+        for (let i = 1; i < layerSizes.length; i++) {
+            let weightMatrix = [];
+            for (let j = 0; j < layerSizes[i]; j++) {
+                let row = [];
+                for (let k = 0; k < layerSizes[i - 1]; k++) {
+                    row.push((Math.random() * 2) - 1);
+                }
+                weightMatrix.push(row);
+            }
+            this.weights.push(weightMatrix);
+            
+            let biasArray = [];
+            for (let j = 0; j < layerSizes[i]; j++) {
+                biasArray.push((Math.random() * 2) - 1);
+            }
+            this.biases.push(biasArray);
+        }
+    }
+
+    forward(inputs) {
+        let activations = inputs;
+        for (let i = 0; i < this.weights.length; i++) {
+            let nextActivations = [];
+            for (let j = 0; j < this.weights[i].length; j++) {
+                let sum = this.biases[i][j];
+                for (let k = 0; k < this.weights[i][j].length; k++) {
+                    sum += activations[k] * this.weights[i][j][k];
+                }
+                nextActivations.push(Math.tanh(sum));
+            }
+            activations = nextActivations;
+        }
+        return activations;
+    }
+
+    mutate(rate, amount) {
+        for (let i = 0; i < this.weights.length; i++) {
+            for (let j = 0; j < this.weights[i].length; j++) {
+                for (let k = 0; k < this.weights[i][j].length; k++) {
+                    if (Math.random() < rate) {
+                        this.weights[i][j][k] += (Math.random() * 2 - 1) * amount;
+                        this.weights[i][j][k] = Math.max(-2, Math.min(2, this.weights[i][j][k]));
+                    }
+                }
+            }
+            for (let j = 0; j < this.biases[i].length; j++) {
+                if (Math.random() < rate) {
+                    this.biases[i][j] += (Math.random() * 2 - 1) * amount;
+                    this.biases[i][j] = Math.max(-2, Math.min(2, this.biases[i][j]));
+                }
+            }
+        }
+    }
+
+    copy() {
+        let clone = new NeuralNetwork(this.layerSizes);
+        clone.weights = JSON.parse(JSON.stringify(this.weights));
+        clone.biases = JSON.parse(JSON.stringify(this.biases));
+        return clone;
+    }
+}
+
+/**
+ * Akvaryum Simülasyon Motoru V3
+ */
+const App = {
+    fieldWidth: 50,
+    fieldDepth: 30,
+    goalSize: 10,
+    simSpeed: 1,
+    maxEpisodeTime: 40, 
+    episodeTimer: 0,
+    generation: 1,
+    
+    blueScoreTotal: 0,
+    orangeScoreTotal: 0,
+    isGoalScored: false,
+    postGoalTimer: 0,
+    
+    populationSize: 30,
+    blueBrains: [],
+    orangeBrains: [],
+    matchCount: 0,
+    
+    scene: null, camera: null, renderer: null, world: null, controls: null,
+    
+    ball: { mesh: null, body: null },
+    blueAgent: { mesh: null, body: null, isBlue: true },
+    orangeAgent: { mesh: null, body: null, isBlue: false },
+    materials: {},
+    
+    init() {
+        this.setupThreeJS();
+        this.setupCannonJS();
+        this.createEnvironment();
+        this.createEntities();
+        this.initPopulations();
+        this.setupUI();
+        
+        this.resetEpisode();
+        this.animate();
+        
+        window.addEventListener('resize', () => {
+            const container = document.getElementById('canvas-container');
+            const w = container.clientWidth || window.innerWidth;
+            const h = container.clientHeight || window.innerHeight;
+            this.camera.aspect = w / h;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(w, h);
+        });
+    },
+
+    setupThreeJS() {
+        const container = document.getElementById('canvas-container');
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color('#080c16');
+        this.scene.fog = new THREE.FogExp2('#080c16', 0.015);
+
+        this.camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 1000);
+        // Kamerayı neon ağları daha iyi görebilmek için biraz daha geriye çektim
+        this.camera.position.set(0, 40, 65);
+
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        this.renderer.setSize(w, h);
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(this.renderer.domElement);
+
+        this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.05;
+        this.controls.maxPolarAngle = Math.PI / 2 - 0.05; 
+        this.controls.minDistance = 20;
+        this.controls.maxDistance = 150;
+
+        const ambient = new THREE.AmbientLight(0x223355, 1.2);
+        this.scene.add(ambient);
+
+        const spotLight = new THREE.SpotLight(0xffffff, 2.5);
+        spotLight.position.set(0, 60, 0);
+        spotLight.angle = Math.PI / 3;
+        spotLight.penumbra = 0.8;
+        spotLight.castShadow = true;
+        spotLight.shadow.mapSize.width = 2048;
+        spotLight.shadow.mapSize.height = 2048;
+        this.scene.add(spotLight);
+
+        // Neon ağlara vuran ışıklar
+        const blueLight = new THREE.PointLight(0x3b82f6, 1.8, 60);
+        blueLight.position.set(-25, 5, 0);
+        this.scene.add(blueLight);
+
+        const orangeLight = new THREE.PointLight(0xf97316, 1.8, 60);
+        orangeLight.position.set(25, 5, 0);
+        this.scene.add(orangeLight);
+    },
+
+    setupCannonJS() {
+        this.world = new CANNON.World();
+        this.world.gravity.set(0, -15, 0);
+        this.world.broadphase = new CANNON.NaiveBroadphase();
+        this.world.solver.iterations = 15;
+
+        this.materials.ground = new CANNON.Material("ground");
+        this.materials.agent = new CANNON.Material("agent");
+        this.materials.ball = new CANNON.Material("ball");
+        this.materials.net = new CANNON.Material("net");
+
+        const agentGroundContact = new CANNON.ContactMaterial(this.materials.ground, this.materials.agent, { friction: 0.8, restitution: 0.1 });
+        const ballGroundContact = new CANNON.ContactMaterial(this.materials.ground, this.materials.ball, { friction: 0.3, restitution: 0.7 });
+        const agentBallContact = new CANNON.ContactMaterial(this.materials.agent, this.materials.ball, { friction: 0.4, restitution: 0.8 });
+        // Ağlar topun sekerken hızını kesmesi için ayarlandı
+        const ballNetContact = new CANNON.ContactMaterial(this.materials.net, this.materials.ball, { friction: 0.5, restitution: 0.2 });
+
+        this.world.addContactMaterial(agentGroundContact);
+        this.world.addContactMaterial(ballGroundContact);
+        this.world.addContactMaterial(agentBallContact);
+        this.world.addContactMaterial(ballNetContact);
+    },
+
+    createFieldTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1024; canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#0f3123';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = 'rgba(34, 197, 94, 0.1)';
+        ctx.lineWidth = 2;
+        for(let i=0; i<canvas.width; i+=32) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke(); }
+        for(let i=0; i<canvas.height; i+=32) { ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke(); }
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+        ctx.lineWidth = 4;
+        const m = 20; 
+        ctx.strokeRect(m, m, canvas.width - m*2, canvas.height - m*2);
+        ctx.beginPath(); ctx.moveTo(canvas.width/2, m); ctx.lineTo(canvas.width/2, canvas.height-m); ctx.stroke();
+        ctx.beginPath(); ctx.arc(canvas.width/2, canvas.height/2, 60, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.strokeRect(m, canvas.height/2 - 100, 100, 200);
+        ctx.strokeRect(canvas.width - m - 100, canvas.height/2 - 100, 100, 200);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping;
+        texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+        return texture;
+    },
+
+    createEnvironment() {
+        const planeGeo = new THREE.PlaneGeometry(this.fieldWidth, this.fieldDepth);
+        const planeMat = new THREE.MeshStandardMaterial({ map: this.createFieldTexture(), roughness: 0.7, metalness: 0.2 });
+        const planeMesh = new THREE.Mesh(planeGeo, planeMat);
+        planeMesh.rotation.x = -Math.PI / 2;
+        planeMesh.receiveShadow = true;
+        this.scene.add(planeMesh);
+
+        const groundBody = new CANNON.Body({ mass: 0, material: this.materials.ground });
+        groundBody.addShape(new CANNON.Plane());
+        groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+        this.world.addBody(groundBody);
+
+        const createWall = (x, z, w, d, mat = this.materials.ground) => {
+            const body = new CANNON.Body({ mass: 0, material: mat });
+            body.addShape(new CANNON.Box(new CANNON.Vec3(w/2, 10, d/2)));
+            body.position.set(x, 10, z);
+            this.world.addBody(body);
+        };
+        
+        const wt = 2; 
+        
+        // Üst ve Alt Dış Duvarlar (Saha boyunca)
+        createWall(0, -this.fieldDepth/2 - wt/2, this.fieldWidth + wt*2, wt); 
+        createWall(0, this.fieldDepth/2 + wt/2, this.fieldWidth + wt*2, wt);  
+
+        // YENİLİK: Sol ve Sağ duvarlar "Kale" bölümünde boşluk bırakacak şekilde ikiye bölündü
+        const halfWallDepth = (this.fieldDepth - this.goalSize) / 2;
+        const wallZOffset = this.goalSize / 2 + halfWallDepth / 2;
+        
+        // Sol Duvar (Mavi Kale Yanları)
+        createWall(-this.fieldWidth/2 - wt/2, wallZOffset, wt, halfWallDepth);
+        createWall(-this.fieldWidth/2 - wt/2, -wallZOffset, wt, halfWallDepth);
+        
+        // Sağ Duvar (Turuncu Kale Yanları)
+        createWall(this.fieldWidth/2 + wt/2, wallZOffset, wt, halfWallDepth);
+        createWall(this.fieldWidth/2 + wt/2, -wallZOffset, wt, halfWallDepth);
+
+        // YENİLİK: Fiziksel Ağ Duvarları (Top içeri girip kalsın diye)
+        const netD = 4;
+        // Sol Kale Fiziksel Ağları
+        createWall(-this.fieldWidth/2 - netD - wt/2, 0, wt, this.goalSize, this.materials.net); // Arka
+        createWall(-this.fieldWidth/2 - netD/2, this.goalSize/2 + wt/2, netD, wt, this.materials.net); // Üst yan
+        createWall(-this.fieldWidth/2 - netD/2, -this.goalSize/2 - wt/2, netD, wt, this.materials.net); // Alt yan
+
+        // Sağ Kale Fiziksel Ağları
+        createWall(this.fieldWidth/2 + netD + wt/2, 0, wt, this.goalSize, this.materials.net); // Arka
+        createWall(this.fieldWidth/2 + netD/2, this.goalSize/2 + wt/2, netD, wt, this.materials.net); // Üst yan
+        createWall(this.fieldWidth/2 + netD/2, -this.goalSize/2 - wt/2, netD, wt, this.materials.net); // Alt yan
+
+        const createGoalPost = (x, z, color) => {
+            const mesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.2, 0.2, 4, 16),
+                new THREE.MeshStandardMaterial({ color: color, emissive: color, emissiveIntensity: 0.8 })
+            );
+            mesh.position.set(x, 2, z);
+            mesh.castShadow = true;
+            this.scene.add(mesh);
+        };
+        createGoalPost(-this.fieldWidth/2, -this.goalSize/2, 0x3b82f6); 
+        createGoalPost(-this.fieldWidth/2, this.goalSize/2, 0x3b82f6);  
+        createGoalPost(this.fieldWidth/2, -this.goalSize/2, 0xf97316);  
+        createGoalPost(this.fieldWidth/2, this.goalSize/2, 0xf97316);   
+
+        // YENİLİK: GÖRSEL NEON AĞLAR (THREE.JS)
+        const createVisualNet = (x, color, isLeft) => {
+            const netHeight = 4;
+            const sign = isLeft ? -1 : 1;
+            const netMat = new THREE.MeshStandardMaterial({
+                color: color, emissive: color, emissiveIntensity: 1.5,
+                wireframe: true, transparent: true, opacity: 0.7,
+                side: THREE.DoubleSide
+            });
+
+            const netGroup = new THREE.Group();
+
+            // Arka Ağ Plane
+            const backGeo = new THREE.PlaneGeometry(this.goalSize, netHeight, 12, 4);
+            const back = new THREE.Mesh(backGeo, netMat);
+            back.position.set(sign * netD, netHeight/2, 0);
+            back.rotation.y = isLeft ? Math.PI/2 : -Math.PI/2;
+            netGroup.add(back);
+
+            // Üst Ağ Plane
+            const topGeo = new THREE.PlaneGeometry(netD, this.goalSize, 4, 12);
+            const top = new THREE.Mesh(topGeo, netMat);
+            top.position.set(sign * (netD/2), netHeight, 0);
+            top.rotation.x = -Math.PI/2;
+            netGroup.add(top);
+
+            // Yan Ağ Plane 1
+            const sideGeo = new THREE.PlaneGeometry(netD, netHeight, 4, 4);
+            const side1 = new THREE.Mesh(sideGeo, netMat);
+            side1.position.set(sign * (netD/2), netHeight/2, this.goalSize/2);
+            netGroup.add(side1);
+
+            // Yan Ağ Plane 2
+            const side2 = new THREE.Mesh(sideGeo, netMat);
+            side2.position.set(sign * (netD/2), netHeight/2, -this.goalSize/2);
+            netGroup.add(side2);
+
+            netGroup.position.set(x, 0, 0);
+            this.scene.add(netGroup);
+        };
+
+        createVisualNet(-this.fieldWidth/2, 0x3b82f6, true);
+        createVisualNet(this.fieldWidth/2, 0xf97316, false);
+    },
+
+    createEntities() {
+        const ballRadius = 1.2;
+        this.ball.mesh = new THREE.Mesh(
+            new THREE.IcosahedronGeometry(ballRadius, 2),
+            new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, metalness: 0.5, wireframe: true })
+        );
+        const core = new THREE.Mesh(
+            new THREE.SphereGeometry(ballRadius * 0.8, 16, 16),
+            new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.5 })
+        );
+        this.ball.mesh.add(core);
+        this.ball.mesh.castShadow = true;
+        this.scene.add(this.ball.mesh);
+
+        this.ball.body = new CANNON.Body({ mass: 1, material: this.materials.ball, linearDamping: 0.1, angularDamping: 0.1 });
+        this.ball.body.addShape(new CANNON.Sphere(ballRadius));
+        this.world.addBody(this.ball.body);
+
+        const createAgent = (agentObj, colorHex) => {
+            const size = 1.8;
+            agentObj.mesh = new THREE.Mesh(
+                new THREE.BoxGeometry(size, size, size),
+                new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.4, metalness: 0.1, emissive: 0x000000 })
+            );
+            agentObj.mesh.castShadow = true;
+            
+            const eyeGroup = new THREE.Group();
+            const eyeGeo = new THREE.BoxGeometry(0.4, 0.4, 0.1);
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const leftEye = new THREE.Mesh(eyeGeo, eyeMat); leftEye.position.set(-0.4, 0.3, size/2 + 0.05);
+            const rightEye = new THREE.Mesh(eyeGeo, eyeMat); rightEye.position.set(0.4, 0.3, size/2 + 0.05);
+            eyeGroup.add(leftEye, rightEye);
+            agentObj.mesh.add(eyeGroup);
+
+            this.scene.add(agentObj.mesh);
+
+            agentObj.body = new CANNON.Body({ 
+                mass: 10, material: this.materials.agent, linearDamping: 0.5, angularDamping: 0.99
+            });
+            agentObj.body.addShape(new CANNON.Box(new CANNON.Vec3(size/2, size/2, size/2)));
+            agentObj.body.fixedRotation = true;
+            agentObj.body.updateMassProperties();
+            this.world.addBody(agentObj.body);
+            
+            agentObj.baseScale = new THREE.Vector3(1,1,1);
+            agentObj.targetScale = new THREE.Vector3(1,1,1);
+            agentObj.baseColor = new THREE.Color(colorHex);
+            agentObj.targetEmissive = new THREE.Color(0x000000);
+            agentObj.isGrounded = false;
+            agentObj.size = size;
+        };
+
+        createAgent(this.blueAgent, 0x3b82f6);
+        createAgent(this.orangeAgent, 0xf97316);
+    },
+
+    initPopulations() {
+        const architecture = [14, 16, 3];
+        for (let i = 0; i < this.populationSize; i++) {
+            this.blueBrains.push({ nn: new NeuralNetwork(architecture), fitness: 0 });
+            this.orangeBrains.push({ nn: new NeuralNetwork(architecture), fitness: 0 });
+        }
+    },
+
+    setupUI() {
+        document.querySelectorAll('.speed-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                document.querySelectorAll('.speed-btn').forEach(b => b.classList.remove('active'));
+                e.target.classList.add('active');
+                this.simSpeed = parseInt(e.target.dataset.speed);
+            });
+        });
+    },
+
+    resetEpisode() {
+        this.episodeTimer = 0;
+        this.isGoalScored = false;
+        this.postGoalTimer = 0;
+
+        this.ball.body.position.set(0, 5, 0); 
+        this.ball.body.velocity.set(0,0,0);
+        this.ball.body.angularVelocity.set(0,0,0);
+
+        this.blueAgent.body.position.set(-15, 2, 0);
+        this.blueAgent.body.velocity.set(0,0,0);
+        
+        this.orangeAgent.body.position.set(15, 2, 0);
+        this.orangeAgent.body.velocity.set(0,0,0);
+
+        this.currentBlueBrainIdx = this.matchCount;
+        this.currentOrangeBrainIdx = this.matchCount;
+        
+        this.updateStatus(this.blueAgent.isBlue, 'status-learning', 'Öğreniyor');
+        this.updateStatus(!this.blueAgent.isBlue, 'status-learning', 'Öğreniyor');
+        
+        // Ajanların olası şişme efektini sıfırla
+        this.blueAgent.targetScale.set(1,1,1);
+        this.blueAgent.targetEmissive.setHex(0x000000);
+        this.orangeAgent.targetScale.set(1,1,1);
+        this.orangeAgent.targetEmissive.setHex(0x000000);
+    },
+
+    getSafeDistance(p1, p2) {
+        const dx = p1.x - p2.x, dy = p1.y - p2.y, dz = p1.z - p2.z;
+        return Math.sqrt(dx*dx + dy*dy + dz*dz) || 0;
+    },
+
+    updateAgentLogic(agentObj, brainObj) {
+        // YENİLİK: Eğer gol olduysa, ajanlar kutlama/üzüntü modunda donakalır, hareket etmezler.
+        if (this.isGoalScored) return;
+
+        const pos = agentObj.body.position;
+        const vel = agentObj.body.velocity;
+        const bPos = this.ball.body.position;
+        const bVel = this.ball.body.velocity;
+        
+        agentObj.isGrounded = Math.abs(pos.y - (agentObj.size/2)) < 0.2 && Math.abs(vel.y) < 0.5;
+
+        const enemyGoal = agentObj.isBlue ? {x: this.fieldWidth/2, z: 0} : {x: -this.fieldWidth/2, z: 0};
+        const ownGoal = agentObj.isBlue ? {x: -this.fieldWidth/2, z: 0} : {x: this.fieldWidth/2, z: 0};
+
+        const inputs = [
+            pos.x / (this.fieldWidth/2), pos.z / (this.fieldDepth/2), 
+            vel.x / 10, vel.z / 10,                                   
+            bPos.x / (this.fieldWidth/2), bPos.z / (this.fieldDepth/2), 
+            bVel.x / 10, bVel.z / 10,                                 
+            (bPos.x - pos.x) / this.fieldWidth, (bPos.z - pos.z) / this.fieldDepth, 
+            (enemyGoal.x - pos.x) / this.fieldWidth, (enemyGoal.z - pos.z) / this.fieldDepth, 
+            (ownGoal.x - pos.x) / this.fieldWidth, (ownGoal.z - pos.z) / this.fieldDepth 
+        ];
+
+        const outputs = brainObj.nn.forward(inputs);
+        
+        // --- YENİ Zeka Katmanı: Topu Hissetme & Hedef Odaklılık ---
+        const distToBall = this.getSafeDistance(pos, bPos);
+        let instinctX = 0;
+        let instinctZ = 0;
+        
+        // Farkındalık Alanı (Topu hissetme menzili: 25 birim)
+        if (distToBall < 25) {
+            // Topu kaleye doğru itmek için, topun kale yönünün TERSİNDE (arkasında) pozisyon al
+            const dxGoal = enemyGoal.x - bPos.x;
+            const dzGoal = enemyGoal.z - bPos.z;
+            const magGoal = Math.sqrt(dxGoal*dxGoal + dzGoal*dzGoal) || 1;
+            
+            // İdeal vurma noktası: Topun arkası
+            const optimalX = bPos.x - (dxGoal / magGoal) * (agentObj.size + 1.2 + 1.5); 
+            const optimalZ = bPos.z - (dzGoal / magGoal) * (agentObj.size + 1.2 + 1.5);
+            
+            const distToOptimal = this.getSafeDistance(pos, {x: optimalX, y: pos.y, z: optimalZ});
+
+            if (distToOptimal > 3) {
+                // Önce topun arkasındaki ideal noktaya git
+                const dxOpt = optimalX - pos.x;
+                const dzOpt = optimalZ - pos.z;
+                const magOpt = Math.sqrt(dxOpt*dxOpt + dzOpt*dzOpt) || 1;
+                instinctX = dxOpt / magOpt;
+                instinctZ = dzOpt / magOpt;
+            } else {
+                // İdeal noktaya gelince topa ve kaleye doğru şiddetle atıl
+                const dxAtk = bPos.x - pos.x;
+                const dzAtk = bPos.z - pos.z;
+                const magAtk = Math.sqrt(dxAtk*dxAtk + dzAtk*dzAtk) || 1;
+                instinctX = dxAtk / magAtk;
+                instinctZ = dzAtk / magAtk;
+            }
+        } else {
+            // Top uzaktaysa kendi bölgesine dön (Diziliş hissi)
+            const startX = agentObj.isBlue ? -15 : 15;
+            const dxRet = startX - pos.x;
+            const dzRet = 0 - pos.z;
+            const magRet = Math.sqrt(dxRet*dxRet + dzRet*dzRet) || 1;
+            if (magRet > 5) {
+                instinctX = (dxRet / magRet) * 0.4;
+                instinctZ = (dzRet / magRet) * 0.4;
+            }
+        }
+
+        // Hibrit Karar: NN (Evrim) ve İçgüdüyü birleştir
+        const moveX = (outputs[0] * 0.3) + (instinctX * 0.7); 
+        const moveZ = (outputs[1] * 0.3) + (instinctZ * 0.7); 
+        const jumpIntent = outputs[2]; 
+
+        // --- YENİ Zeka Katmanı: Moral / Kondisyon Sistemi ---
+        // Fitness'a göre -%40 ile +%60 arası güç/hız çarpanı
+        const moraleMultiplier = 1.0 + Math.max(-0.4, Math.min(0.6, brainObj.fitness / 2000));
+        const moveForce = 80 * moraleMultiplier;
+        
+        agentObj.body.applyForce(new CANNON.Vec3(moveX * moveForce, 0, moveZ * moveForce), agentObj.body.position);
+
+        if (jumpIntent > 0.5 && agentObj.isGrounded) {
+            agentObj.body.applyImpulse(new CANNON.Vec3(0, 60 * moraleMultiplier, 0), agentObj.body.position);
+        }
+
+        brainObj.fitness -= 0.02;
+
+        if (distToBall < agentObj.size + 1.2) {
+            brainObj.fitness += 0.2; 
+            if (agentObj.isBlue && bVel.x > 0.5) {
+                brainObj.fitness += bVel.x * 0.15;
+            } else if (!agentObj.isBlue && bVel.x < -0.5) {
+                brainObj.fitness += Math.abs(bVel.x) * 0.15;
+            }
+        } else {
+            const dx = bPos.x - pos.x; const dz = bPos.z - pos.z;
+            const mag = Math.sqrt(dx*dx + dz*dz) || 1;
+            const dirX = dx / mag; const dirZ = dz / mag;
+            
+            const dot = (dirX * vel.x + dirZ * vel.z);
+            if (dot > 2) {
+                brainObj.fitness += 0.05; 
+            }
+        }
+    },
+
+    triggerEmotion(agentObj, emotion) {
+        if(emotion === 'happy') {
+            agentObj.targetScale.set(1.4, 1.4, 1.4);
+            agentObj.targetEmissive.setHex(0x22c55e);
+            this.updateStatus(agentObj.isBlue, 'status-happy', 'HAZ: GOL ATTI!');
+        } else if(emotion === 'sad') {
+            agentObj.targetScale.set(0.6, 0.4, 0.6);
+            agentObj.targetEmissive.setHex(0xef4444);
+            this.updateStatus(agentObj.isBlue, 'status-sad', 'ACI: GOL YEDİ!');
+        }
+    },
+
+    updateStatus(isBlue, className, text) {
+        const el = document.getElementById(isBlue ? 'status-blue' : 'status-orange');
+        el.className = `status-badge ${className} mt-3`;
+        el.innerText = text;
+    },
+
+    checkGoal() {
+        if (this.isGoalScored) return false;
+
+        const bPos = this.ball.body.position;
+        let scored = false;
+
+        // Sol Kale (Mavi'nin kalesini geçti mi? -> Turuncu gol atar)
+        if (bPos.x < -this.fieldWidth/2 - 0.5 && Math.abs(bPos.z) < this.goalSize/2) {
+            this.orangeScoreTotal++;
+            document.getElementById('score-orange').innerText = this.orangeScoreTotal;
+            
+            this.orangeBrains[this.currentOrangeBrainIdx].fitness += 1000;
+            this.blueBrains[this.currentBlueBrainIdx].fitness -= 1000;
+            
+            this.triggerEmotion(this.orangeAgent, 'happy');
+            this.triggerEmotion(this.blueAgent, 'sad');
+            scored = true;
+        }
+        // Sağ Kale (Turuncu'nun kalesini geçti mi? -> Mavi gol atar)
+        else if (bPos.x > this.fieldWidth/2 + 0.5 && Math.abs(bPos.z) < this.goalSize/2) {
+            this.blueScoreTotal++;
+            document.getElementById('score-blue').innerText = this.blueScoreTotal;
+            
+            this.blueBrains[this.currentBlueBrainIdx].fitness += 1000;
+            this.orangeBrains[this.currentOrangeBrainIdx].fitness -= 1000;
+            
+            this.triggerEmotion(this.blueAgent, 'happy');
+            this.triggerEmotion(this.orangeAgent, 'sad');
+            scored = true;
+        }
+
+        if (scored) {
+            this.isGoalScored = true;
+            this.postGoalTimer = 1.5; // Top ağlara takıldıktan sonra 1.5 sn izleme süresi
+            return false; // Hızlı resetleme, görsel şöleni bekle
+        }
+
+        // Kale dışından, tamamen sahadan veya fizik ağların dışından çıkarsa zorunlu reset
+        const netD = 4;
+        if (bPos.y < -5 || Math.abs(bPos.x) > this.fieldWidth/2 + netD + 2 || Math.abs(bPos.z) > this.fieldDepth/2 + 2) {
+            return true; // Dışarı çıktı, direkt reset
+        }
+
+        return false;
+    },
+
+    evolvePopulation(pop) {
+        pop.sort((a, b) => b.fitness - a.fitness);
+
+        const nextGen = [];
+        
+        // Elitizm
+        nextGen.push({ nn: pop[0].nn.copy(), fitness: 0 });
+        nextGen.push({ nn: pop[1].nn.copy(), fitness: 0 });
+        
+        const half = Math.floor(this.populationSize / 2);
+        
+        while(nextGen.length < this.populationSize) {
+            const parentIdx = Math.floor(Math.pow(Math.random(), 2) * half);
+            const parent = pop[parentIdx];
+            
+            const childNN = parent.nn.copy();
+            childNN.mutate(0.15, 0.4); 
+            
+            nextGen.push({ nn: childNN, fitness: 0 });
+        }
+
+        for(let i=0; i<this.populationSize; i++) {
+            pop[i] = nextGen[i];
+        }
+    },
+
+    smoothVisuals() {
+        const sync = (obj) => {
+            obj.mesh.position.copy(obj.body.position);
+            obj.mesh.quaternion.copy(obj.body.quaternion);
+            
+            obj.mesh.scale.lerp(obj.targetScale, 0.1);
+            obj.mesh.material.emissive.lerp(obj.targetEmissive, 0.1);
+            
+            // Gol atıldığında zıplama animasyonunu kes, sadece havaya şişsinler
+            if(Math.abs(obj.body.velocity.y) > 2 && !this.isGoalScored) {
+                obj.mesh.scale.y = THREE.MathUtils.lerp(obj.mesh.scale.y, 1.2, 0.2);
+                obj.mesh.scale.x = THREE.MathUtils.lerp(obj.mesh.scale.x, 0.9, 0.2);
+                obj.mesh.scale.z = THREE.MathUtils.lerp(obj.mesh.scale.z, 0.9, 0.2);
+            } else if (obj.targetScale.y === 1) {
+                if(obj.isGrounded && obj.mesh.scale.y > 1.1) {
+                    obj.mesh.scale.y = 0.8;
+                }
+                obj.mesh.scale.lerp(obj.baseScale, 0.1);
+            }
+        };
+
+        sync(this.blueAgent);
+        sync(this.orangeAgent);
+        
+        this.ball.mesh.position.copy(this.ball.body.position);
+        this.ball.mesh.quaternion.copy(this.ball.body.quaternion);
+        
+        const speed = this.ball.body.velocity.length();
+        this.ball.mesh.children[0].material.emissiveIntensity = 0.5 + (speed * 0.05);
+    },
+
+    animate() {
+        requestAnimationFrame(() => this.animate());
+
+        if (this.controls) this.controls.update();
+
+        const fixedTimeStep = 1.0 / 60.0;
+        let steps = this.simSpeed;
+        if(steps > 60) steps = 60; 
+
+        for (let i = 0; i < steps; i++) {
+            this.updateAgentLogic(this.blueAgent, this.blueBrains[this.currentBlueBrainIdx]);
+            this.updateAgentLogic(this.orangeAgent, this.orangeBrains[this.currentOrangeBrainIdx]);
+
+            this.world.step(fixedTimeStep);
+            
+            // Eğer gol olmadıysa sayacı artır (gol bekleme süresinde evrim sayacı durur)
+            if (!this.isGoalScored) {
+                this.episodeTimer += fixedTimeStep;
+            }
+
+            let forceReset = false;
+
+            // YENİLİK: Gol olduysa süreyi geri sayıp sıfırlamayı bekle
+            if (this.isGoalScored) {
+                this.postGoalTimer -= fixedTimeStep;
+                if (this.postGoalTimer <= 0) {
+                    forceReset = true;
+                }
+            } else {
+                forceReset = this.checkGoal(); // checkGoal sadece dışarı çıkarsa true döner
+                if (this.episodeTimer >= this.maxEpisodeTime) {
+                    forceReset = true; // Süre bitti
+                }
+            }
+
+            if (forceReset) {
+                this.matchCount++;
+                
+                if(this.matchCount >= this.populationSize) {
+                    this.evolvePopulation(this.blueBrains);
+                    this.evolvePopulation(this.orangeBrains);
+                    this.matchCount = 0;
+                    this.generation++;
+                    document.getElementById('generation-counter').innerText = this.generation;
+                }
+                
+                this.resetEpisode();
+            }
+        }
+
+        const progress = (this.episodeTimer / this.maxEpisodeTime) * 100;
+        document.getElementById('episode-progress').style.width = `${progress}%`;
+        document.getElementById('timer-display').innerText = `Süre: ${this.episodeTimer.toFixed(1)}s`;
+
+        this.smoothVisuals();
+        this.renderer.render(this.scene, this.camera);
+    }
+};
+
+if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    setTimeout(() => App.init(), 100);
+} else {
+    window.addEventListener('DOMContentLoaded', () => App.init());
+}
+</script>
+</body>
+</html>
